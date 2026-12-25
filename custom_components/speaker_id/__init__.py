@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import logging
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -40,7 +41,7 @@ from .const import (
 )
 from .enrollment import async_start_enrollment, async_stop_enrollment
 from .guide import Guide
-from .speaker import SpeakerResult
+from .speaker import CURRENT, SpeakerResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -254,6 +255,21 @@ def _register_services(hass: HomeAssistant) -> None:
     async def list_speakers(service: ServiceCall) -> ServiceResponse:
         return {"speakers": await call("speakers", "GET")}
 
+    async def get_speaker(service: ServiceCall) -> ServiceResponse:
+        """Who gave the command that is being handled (nobody when it was not spoken).
+
+        An automation started by a sentence trigger runs in the pipeline's own context, so
+        this is always its own speaker, also when somebody else talks to another satellite.
+        """
+        result = CURRENT.get() or SpeakerResult(None, None, 0.0, reason="not spoken")
+        answer = result.as_dict()
+        del answer["enrollment"]
+        return {
+            **answer,
+            "carried_over": result.carried_over,
+            "age": round(time.monotonic() - result.at, 1),
+        }
+
     async def announce_last(service: ServiceCall) -> ServiceResponse:
         """The last utterance (the speaker's own recording) on other speakers."""
         try:
@@ -306,6 +322,7 @@ def _register_services(hass: HomeAssistant) -> None:
             ),
         ),
         "list_speakers": (list_speakers, vol.Schema({})),
+        "get_speaker": (get_speaker, vol.Schema({})),
         "announce_last": (
             announce_last,
             vol.Schema(
@@ -324,6 +341,7 @@ def _register_services(hass: HomeAssistant) -> None:
         "calibrate": (calibrate, vol.Schema({vol.Optional("apply", default=False): bool})),
     }
     for name, (handler, schema) in services.items():
+        response = SupportsResponse.ONLY if name == "get_speaker" else SupportsResponse.OPTIONAL
         hass.services.async_register(
-            DOMAIN, name, handler, schema=schema, supports_response=SupportsResponse.OPTIONAL
+            DOMAIN, name, handler, schema=schema, supports_response=response
         )

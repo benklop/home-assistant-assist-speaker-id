@@ -30,7 +30,7 @@ from custom_components.speaker_id.const import (
 )
 from custom_components.speaker_id.speaker import CURRENT
 
-from .conftest import Stack, chat_owner, pcm, voice
+from .conftest import FakeAsr, Stack, chat_owner, pcm, voice
 from .test_integration import AGENT, METADATA, SENSOR, STT, _setup, _stream
 
 JAN, KASIA = 180, 300  # pitches
@@ -523,3 +523,70 @@ async def test_thread_has_one_system_prompt(satellite: Satellite, target: ChatAg
     await satellite.says(JAN)
     await satellite.says(JAN)
     assert [roles.count("system") for roles in target.roles] == [1, 1]
+
+
+async def _phone_automation(hass: HomeAssistant, *before: dict) -> None:
+    """Answers with the speaker, like "where is my phone" would ring that person's."""
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "mode": "parallel",
+                "triggers": {"trigger": "conversation", "command": FakeAsr.text},
+                "actions": [
+                    *before,
+                    {"action": "speaker_id.get_speaker", "response_variable": "who"},
+                    {
+                        "set_conversation_response": "{{ who.speaker }} {{ who.person }} "
+                        "{{ who.user_id }} {{ who.carried_over }} {{ who.probable }}"
+                    },
+                ],
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+
+async def test_automation_knows_the_speaker(
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent
+) -> None:
+    await _phone_automation(hass)
+    assert await satellite.says(JAN, **SHORT) == "None None None False None"
+    assert await satellite.says(JAN) == "jan person.jan user-jan False None"
+    assert await satellite.says(KASIA, **SHORT) == "jan person.jan user-jan True None"
+    assert await satellite.says(KASIA) == "kasia person.kasia user-kasia False None"
+    assert target.inputs == []
+
+
+async def test_automation_knows_its_own_speaker_when_two_talk(
+    hass: HomeAssistant, new_satellite
+) -> None:
+    """Jan's automation is still busy when Kasia talks to another satellite."""
+    await _phone_automation(hass, {"wait_for_trigger": {"trigger": "event", "event_type": "go_on"}})
+    started = async_capture_events(hass, "automation_triggered")
+    replies = []
+    for number, pitch in enumerate((JAN, KASIA), start=1):
+        replies.append(hass.async_create_task(new_satellite().says(pitch)))
+        async with asyncio.timeout(5):
+            while len(started) < number:
+                await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)  # both wait for the event
+    assert hass.states.get(SENSOR).attributes["speaker"] == "kasia"
+    hass.bus.async_fire("go_on")
+    assert [(await reply).split()[0] for reply in replies] == ["jan", "kasia"]
+
+
+async def test_typed_command_has_no_speaker(
+    hass: HomeAssistant, satellite: Satellite, set_user: bool
+) -> None:
+    """Nor the one who spoke last."""
+    await _phone_automation(hass)
+    await hass.async_create_task(satellite.says(JAN))  # in a task of its own, as satellites do
+    result = await conversation.async_converse(hass, FakeAsr.text, None, Context())
+    assert result.response.speech["plain"]["speech"] == "None None None False None"
+    answer = await hass.services.async_call(
+        DOMAIN, "get_speaker", blocking=True, return_response=True
+    )
+    assert answer["speaker"] is None
+    assert answer["reason"] == "not spoken"

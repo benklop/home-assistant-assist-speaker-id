@@ -208,6 +208,10 @@
       "name": "Lista mówców",
       "description": "Zapisane osoby z liczbą próbek."
     },
+    "get_speaker": {
+      "name": "Pobierz mówcę",
+      "description": "Kto wydał polecenie głosowe, które obsługuje ta automatyzacja lub skrypt. Puste, gdy polecenia nie wypowiedziano."
+    },
     "calibrate": {
       "name": "Kalibracja",
       "description": "Porównuje próbki każdej osoby z próbkami pozostałych i proponuje progi.",

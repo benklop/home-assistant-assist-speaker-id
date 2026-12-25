@@ -208,6 +208,10 @@
       "name": "Lister les locuteurs",
       "description": "Les locuteurs enregistrés avec leur nombre d'échantillons."
     },
+    "get_speaker": {
+      "name": "Obtenir le locuteur",
+      "description": "Qui a donné la commande vocale que traite cette automatisation ou ce script. Vide si elle n'a pas été prononcée."
+    },
     "calibrate": {
       "name": "Calibrer",
       "description": "Compare les échantillons de chaque locuteur avec ceux de tous les autres et propose des seuils.",

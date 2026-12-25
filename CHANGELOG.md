@@ -13,6 +13,8 @@ Add-on (service) changes: [speaker_id/CHANGELOG.md](speaker_id/CHANGELOG.md).
 - **Everybody has their own thread of a satellite's conversation**: a second person does not
   continue the first one's. Questions asked by the satellite and commands handled by Home
   Assistant itself are known to all of them, and replies still stream.
+- **Action `speaker_id.get_speaker`**: who gave the command that an automation is handling, e.g.
+  "where is my phone" with a sentence trigger. Also right when two people talk at once.
 
 ### Fixed
 - **"Run requests as the speaker's user" on Home Assistant 2026.11 and newer**: a recognised

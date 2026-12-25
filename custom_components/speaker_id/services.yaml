@@ -55,6 +55,7 @@ set_speaker:
           max: 1
           step: 0.01
 list_speakers:
+get_speaker:
 calibrate:
   fields:
     apply:

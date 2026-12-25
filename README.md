@@ -211,26 +211,32 @@ The integration options (Configure) are a menu with two entries:
    `speaker`, `name`, `person`, `user_id`, `score`, `scores`, `speech_seconds`, `probable`,
    `probable_name`, `probable_person`, `probable_user_id`, `enrollment`) and the
    `speaker_id_identified` event. The text of the utterance deliberately does not go into the
-   history. HA runs automations with Assist sentence triggers before the agent, so they do not
-   get the speaker directly. The sensor, however, changes within the same command, just before
-   them. A result from a few seconds ago is the speaker of that sentence. An example macro
-   (`/config/custom_templates/speaker.jinja`):
+   history. HA runs automations with Assist sentence triggers before the agent; the
+   `speaker_id.get_speaker` action tells them who gave the command:
 
-   ```jinja
-   {% macro speaker(max_s=20) -%}
-     {%- set s = states.sensor.speaker_id_last_speaker -%}
-     {%- if s and (now() - s.last_updated).total_seconds() <= max_s -%}
-       {{- s.attributes.speaker or '' -}}
-     {%- endif -%}
-   {%- endmacro %}
+   ```yaml
+   triggers:
+     - trigger: conversation
+       command: "where is my phone"
+   actions:
+     - action: speaker_id.get_speaker
+       response_variable: who
+     - if: "{{ who.person == 'person.anna' }}"
+       then: …
    ```
 
-   In an automation: `{% from 'speaker.jinja' import speaker %}{% if speaker() == 'anna' %}…`,
-   e.g. "where is my phone" then rings the speaker's phone. The entity ids are the same in
-   every HA language: `sensor.speaker_id_last_speaker`, `stt.speaker_id_speech_to_text`,
-   `conversation.speaker_id_agent` (ids of version 0.1.x, built from the translated name, are
-   renamed automatically; remember to check the pipelines). After creating the file, run the
-   `homeassistant.reload_custom_templates` action.
+   The response has the sensor's attributes, `carried_over` (an unknown voice taken for the
+   person who spoke before, see below) and `age` (seconds since the voice was recognized).
+   `speaker` is empty for an unknown voice and for a typed command. Unlike the sensor, which
+   shows the last voice in the whole house, it is always the speaker of this very command, also
+   when two people talk to two satellites at once. An answer to a question the automation asks
+   (`assist_satellite.ask_question`) is another command: it does not change the result.
+   Something that a spoken command merely causes, such as an automation started by the light it
+   switched on, sees that speaker too; for locks, call the action only from the sentence trigger.
+
+   The entity ids are the same in every HA language: `sensor.speaker_id_last_speaker`,
+   `stt.speaker_id_speech_to_text`, `conversation.speaker_id_agent` (ids of version 0.1.x, built
+   from the translated name, are renamed automatically; remember to check the pipelines).
 
 ### Probable speaker
 
@@ -252,8 +258,8 @@ quiet for 5 to 10 minutes. Within it:
 - **An unknown voice is still the last recognized speaker.** After "what is on my calendar" a
   short "and tomorrow?" is taken for the same person, with their name and HA user, unless it is
   *probably* somebody else. This applies to anyone who is not recognized, also a guest. Where
-  that is not enough (locks), check `get_speaker(hass).carried_over`, or the sensor, which
-  stays `unknown`.
+  that is not enough (locks), check `carried_over` (action `speaker_id.get_speaker`, or
+  `get_speaker(hass)` in Python), or the sensor, which stays `unknown`.
 - **Everybody has their own thread.** The agent does not continue one person's requests for
   another, and voices that are not recognized have a thread of their own. What the satellite
   asked and what Home Assistant handled itself is known to all. In the Assist dialog and the
@@ -310,6 +316,7 @@ in the integration's options. The actions below do the same, e.g. in automations
 | Action | What it does |
 |---|---|
 | `speaker_id.start_enrollment` | `speaker: anna`, `name: Anna`, `count: 10`, optionally `satellite: assist_satellite.…`: the next 10 utterances with at least 1.5 s of speech become Anna's samples. **With `satellite` the speaker guides the enrollment itself**, without the wake word. It asks for the first sentence, and after each one says once "Recorded 3 of 10. Next sentence." and keeps listening right away, without executing the command. It asks for a longer one when the sentence was too short, and asks again after silence or a broken-off conversation. It finishes after the last sample ("Done, …") or after 3 attempts without a new one. Without `satellite` every sentence starts with the wake word. Progress is visible in the sensor's `enrollment` attribute. **Another series adds to the saved samples** and counts all of them: a third series of 10 says "Recorded 24 of 30". |
+| `speaker_id.get_speaker` | who gave the spoken command that this automation or script is handling (above, *Automations*) |
 | `speaker_id.add_last_sample` | the last utterance (at most 10 min old) as a sample of a person |
 | `speaker_id.calibrate` | for each person compares their samples with the samples of the others and suggests a threshold; with `apply: true` saves the thresholds |
 | `speaker_id.reset_speaker` | deletes all samples and recordings of a person (and their own threshold), keeps the person - enrollment starts over |

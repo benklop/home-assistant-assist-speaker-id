@@ -208,6 +208,10 @@
       "name": "List speakers",
       "description": "Enrolled speakers with their number of samples."
     },
+    "get_speaker": {
+      "name": "Get the speaker",
+      "description": "Who gave the spoken command that this automation or script is handling. Empty when it was not spoken."
+    },
     "calibrate": {
       "name": "Calibrate",
       "description": "Compare every speaker's samples with everybody else's and suggest thresholds.",
