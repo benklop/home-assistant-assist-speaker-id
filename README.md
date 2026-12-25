@@ -258,6 +258,8 @@ quiet for 5 to 10 minutes. Within it:
   another, and voices that are not recognized have a thread of their own. What the satellite
   asked and what Home Assistant handled itself is known to all. In the Assist dialog and the
   apps, the conversation belongs to whoever is logged in, as before.
+  A satellite with two wake words has one conversation for both: use the Assist Speaker ID
+  speech to text and agent in both of its pipelines, or the other agent sees what was said.
 
 ## Announcements (intercom): your recording instead of synthesis
 
