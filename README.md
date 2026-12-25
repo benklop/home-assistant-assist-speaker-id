@@ -247,7 +247,7 @@ automations read the probable person from the sensor:
 ### Conversations with several people
 
 A satellite keeps one Home Assistant conversation for everything said to it until it has been
-quiet for 5 minutes. Within it:
+quiet for 5 to 10 minutes. Within it:
 
 - **An unknown voice is still the last recognized speaker.** After "what is on my calendar" a
   short "and tomorrow?" is taken for the same person, with their name and HA user, unless it is
