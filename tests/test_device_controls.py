@@ -10,8 +10,8 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
+    async_mock_restore_state_shutdown_restart,
     async_mock_service,
-    mock_restore_cache_with_extra_data,
 )
 
 from custom_components.speaker_id.const import CONF_PEOPLE, DOMAIN, ENTITY_IDS
@@ -159,27 +159,21 @@ async def test_a_mapped_voice_keeps_its_id(
 async def test_the_choices_survive_a_restart(
     hass: HomeAssistant, stack: Stack, entry: MockConfigEntry
 ) -> None:
-    from homeassistant.core import State
-
-    mock_restore_cache_with_extra_data(
-        hass,
-        [
-            (State(PERSON, "Jan", {"value": "person.jan"}), {}),
-            (State(SATELLITE_SELECT, "Kitchen", {"value": KITCHEN}), {}),
-            (
-                State(SAMPLES, "15"),
-                {
-                    "native_value": 15,
-                    "native_min_value": 1,
-                    "native_max_value": 50,
-                    "native_step": 1,
-                    "native_unit_of_measurement": None,
-                },
-            ),
-        ],
-    )
+    """Saved and loaded by Home Assistant itself: how it keeps the states has changed."""
     await _device(hass, entry)
+    await _choose(hass, PERSON, "Jan")
+    await _choose(hass, SATELLITE_SELECT, "Kitchen")
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": SAMPLES, "value": 15}, blocking=True
+    )
+    before = entry.runtime_data
+
+    await async_mock_restore_state_shutdown_restart(hass)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
     runtime = entry.runtime_data
+    assert runtime is not before
     assert (runtime.person, runtime.satellite, runtime.samples) == ("person.jan", KITCHEN, 15)
     assert hass.states.get(PERSON).state == "Jan"
 
