@@ -5,10 +5,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
+import inspect
 from pathlib import Path
 import socket
+from typing import Any
 
 from aiohttp import web
+from homeassistant.core import Context
+from homeassistant.helpers import chat_session
 from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -81,3 +85,9 @@ def entry(stack: Stack) -> MockConfigEntry:
         unique_id=f"127.0.0.1:{stack.port}",
         data={"host": "127.0.0.1", "port": stack.port, CONF_API_PORT: stack.api_port},
     )
+
+
+def chat_owner(context: Context | None) -> dict[str, Any]:
+    """Home Assistant 2026.11+ wants to know whose conversation it is (None = decided later)."""
+    parameters = inspect.signature(chat_session.async_get_chat_session).parameters
+    return {"context": context} if "context" in parameters else {}

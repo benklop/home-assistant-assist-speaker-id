@@ -29,7 +29,7 @@ from custom_components.speaker_id.const import (
 )
 from custom_components.speaker_id.speaker import CURRENT
 
-from .conftest import Stack, pcm, voice
+from .conftest import Stack, chat_owner, pcm, voice
 
 STT = "stt.speaker_id_speech_to_text"
 AGENT = "conversation.speaker_id_agent"
@@ -455,7 +455,9 @@ class StreamingAgent(RecordingAgent):
             yield {"content": "It is dry."}
 
         with (
-            chat_session.async_get_chat_session(self.hass, user_input.conversation_id) as session,
+            chat_session.async_get_chat_session(
+                self.hass, user_input.conversation_id, **chat_owner(user_input.context)
+            ) as session,
             conversation.async_get_chat_log(self.hass, session, user_input) as chat_log,
         ):
             async for _ in chat_log.async_add_delta_content_stream("test_agent", deltas()):
@@ -511,7 +513,7 @@ async def test_streamed_reply_reaches_the_pipeline_listener(
 
     deltas: list[dict] = []
     with (
-        chat_session.async_get_chat_session(hass) as session,
+        chat_session.async_get_chat_session(hass, **chat_owner(None)) as session,
         conversation.async_get_chat_log(
             hass, session, chat_log_delta_listener=lambda _log, delta: deltas.append(delta)
         ),

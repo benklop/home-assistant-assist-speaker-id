@@ -5,6 +5,15 @@ Add-on (service) changes: [speaker_id/CHANGELOG.md](speaker_id/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+- **An unknown voice in a conversation is still its last recognized speaker**: too short or
+  unclear a sentence keeps the name and the user of the person who spoke before in the same
+  conversation of the satellite, unless it sounds like another enrolled person. The sensor and
+  the event still say `unknown`; agents can tell by `carried_over`.
+- **Everybody has their own thread of a satellite's conversation**: a second person does not
+  continue the first one's. Questions asked by the satellite and commands handled by Home
+  Assistant itself are known to all of them, and replies still stream.
+
 ### Fixed
 - **"Run requests as the speaker's user" on Home Assistant 2026.11 and newer**: a recognised
   speaker got the spoken reply "Unauthorized" from any agent. Home Assistant now gives every

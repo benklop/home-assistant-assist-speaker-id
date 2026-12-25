@@ -28,6 +28,9 @@ class SpeakerResult:
     probable_name: str | None = None
     probable_person: str | None = None
     probable_user_id: str | None = None
+    # an unknown voice taken for the person recognized earlier in the same conversation
+    # (only for the agent of this run; the sensor and the event report what was heard)
+    carried_over: bool = False
     enrollment: dict[str, Any] | None = None
     # utterance during enrollment: True = saved as a sample, False = too short;
     # None = a normal utterance

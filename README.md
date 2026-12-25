@@ -244,6 +244,19 @@ Today you have…". A probable speaker never runs commands as that person's HA u
 automations read the probable person from the sensor:
 `state_attr('sensor.speaker_id_last_speaker', 'probable_person')`.
 
+### Conversations with several people
+
+A satellite keeps one Home Assistant conversation for everything said to it until it has been
+quiet for 5 minutes. Within it:
+
+- **An unknown voice is still the last recognized speaker.** After "what is on my calendar" a
+  short "and tomorrow?" is taken for the same person, with their name and HA user, unless it is
+  *probably* somebody else. This applies to anyone who is not recognized, also a guest. Where
+  that is not enough (locks), check `get_speaker(hass).carried_over`, or the sensor, which
+  stays `unknown`.
+- **Everybody has their own thread.** The agent does not continue one person's requests for
+  another. What the satellite asked and what Home Assistant handled itself is known to all.
+
 ## Announcements (intercom): your recording instead of synthesis
 
 "OK Nabu, **announcement**, kids, please come to dinner." The other speakers play
