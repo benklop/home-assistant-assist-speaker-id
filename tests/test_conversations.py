@@ -93,6 +93,7 @@ class Satellite:
         self.pipeline_id = pipeline_id
         self.conversation_id: str | None = None
         self.deltas: list[str] = []
+        self.user_id: str | None = None  # somebody logged in: the Assist dialog, an app
 
     def _session(self):
         # like assist_satellite: the conversation is opened without an owner
@@ -107,7 +108,7 @@ class Satellite:
             self.conversation_id = session.conversation_id
             await assist_pipeline.async_pipeline_from_audio_stream(
                 self.hass,
-                context=Context(),
+                context=Context(user_id=self.user_id),
                 event_callback=events.append,
                 stt_metadata=METADATA,
                 stt_stream=_stream(pcm(voice(pitch, **kwargs))),
@@ -366,20 +367,77 @@ async def test_unrecognized_voices_do_not_continue_anybody(
     assert target.history == [[], [], [], [text, "answer 3"]]
 
 
+def _handled(how: str):
+    """Home Assistant handles the request: a sentence trigger, or an intent it knows."""
+    if how == "async_handle_sentence_triggers":
+        reply = "light is on"
+    else:
+        reply = intent.IntentResponse(language="pl")
+        reply.async_set_speech("light is on")
+    return patch(f"homeassistant.components.conversation.{how}", return_value=reply)
+
+
+@pytest.mark.parametrize("how", ["async_handle_sentence_triggers", "async_handle_intents"])
 async def test_command_handled_by_home_assistant_is_known(
-    satellite: Satellite, target: ChatAgent
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent, how: str
 ) -> None:
+    pipelines = hass.data[KEY_ASSIST_PIPELINE].pipeline_store
+    settings = pipelines.data[satellite.pipeline_id].to_json()
+    settings.pop("id")
+
+    async def prefer_local(value: bool) -> None:
+        await pipelines.async_update_item(
+            satellite.pipeline_id, {**settings, "prefer_local_intents": value}
+        )
+
     await satellite.says(JAN)
-    with patch(
-        "homeassistant.components.conversation.async_handle_sentence_triggers",
-        return_value="light is on",
-    ):
+    await prefer_local(True)
+    with _handled(how):
         assert await satellite.says(JAN) == "light is on"
+    await prefer_local(False)
     await satellite.says(KASIA)
     await satellite.says(JAN)
     text = target.inputs[0].text
     assert target.history[1] == [text, "light is on"]
     assert target.history[2] == [text, "answer 1", text, "light is on"]
+
+
+async def test_command_is_known_after_a_failed_request(
+    satellite: Satellite, target: ChatAgent
+) -> None:
+    await satellite.says(JAN)
+    with _handled("async_handle_sentence_triggers"):
+        await satellite.says(JAN)
+    target.fail = RuntimeError("no answer")
+    with pytest.raises(AssertionError):
+        await satellite.says(JAN)
+    target.fail = None
+    await satellite.says(JAN)
+    assert target.history[-1].count("light is on") == 1
+
+
+async def test_logged_in_user_types_and_speaks_in_one_conversation(
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent
+) -> None:
+    async def types(text: str) -> None:
+        with satellite._session():
+            CURRENT.set(None)
+            await conversation.async_converse(
+                hass,
+                text,
+                satellite.conversation_id,
+                Context(user_id=satellite.user_id),
+                language="pl",
+                agent_id=AGENT,
+            )
+
+    satellite.user_id = "user-jan"
+    await satellite.says(JAN)
+    await types("typed")
+    await satellite.says(JAN)
+    text = target.inputs[0].text
+    assert target.history == [[], [text, "answer 1"], [text, "answer 1", "typed", "answer 2"]]
+    assert {i.context.user_id for i in target.inputs} == {"user-jan"}
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("secret"), asyncio.CancelledError(), None])
@@ -455,6 +513,9 @@ async def test_person_mapped_to_another_user_during_a_conversation(
     hass.states.async_set("person.jan", "home", {"user_id": "user-new", "friendly_name": "Jan"})
     assert await satellite.says(JAN) == "answer 2"
     assert target.inputs[-1].context.user_id == _user("new", set_user)
+    hass.states.async_set("person.jan", "home", {"user_id": "user-newer", "friendly_name": "Jan"})
+    assert await satellite.says(JAN, **SHORT) == "answer 3"
+    assert target.inputs[-1].context.user_id == _user("newer", set_user)
 
 
 async def test_thread_has_one_system_prompt(satellite: Satellite, target: ChatAgent) -> None:

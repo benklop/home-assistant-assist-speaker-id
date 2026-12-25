@@ -22,6 +22,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import chat_session
 from homeassistant.util.hass_dict import HassKey
 
+from . import SpeakerIdConfigEntry, person_of
 from .const import DOMAIN
 from .speaker import SpeakerResult
 
@@ -32,17 +33,12 @@ _LOCAL = (conversation.HOME_ASSISTANT_AGENT, "sentence_trigger")
 
 
 @dataclass
-class _Thread:
-    conversation_id: str | None = None
-    copied: list[Any] = field(default_factory=list)  # entries of the satellite's chat log
-
-
-@dataclass
 class _Shared:
     """What is known about one conversation of a satellite."""
 
     participant: SpeakerResult | None = None
-    threads: dict[tuple[str, str | None], _Thread] = field(default_factory=dict)
+    # speaker and Home Assistant user -> id of their own conversation
+    threads: dict[tuple[str, str | None], str] = field(default_factory=dict)
 
 
 # lives as long as Home Assistant's conversations, also when the integration reloads
@@ -85,7 +81,9 @@ def _for_everybody(content: list[Any]) -> Iterator[Any]:
     yield from answered_locally()
 
 
-def identify(hass: HomeAssistant, result: SpeakerResult) -> SpeakerResult:
+def identify(
+    hass: HomeAssistant, entry: SpeakerIdConfigEntry, result: SpeakerResult
+) -> SpeakerResult:
     """The speaker for the rest of this pipeline run.
 
     A recognized voice is remembered as the conversation's participant. An unknown one is
@@ -101,12 +99,13 @@ def identify(hass: HomeAssistant, result: SpeakerResult) -> SpeakerResult:
     participant = shared.participant
     if participant is None or result.probable not in (None, participant.speaker):
         return result
+    person, user_id = person_of(hass, entry, participant.speaker)  # may have changed since
     return replace(
         result,
         speaker=participant.speaker,
         name=participant.name,
-        person=participant.person,
-        user_id=participant.user_id,
+        person=person,
+        user_id=user_id,
         probable=None,
         probable_name=None,
         probable_person=None,
@@ -128,7 +127,10 @@ async def async_converse(
     What everybody may know of the satellite's conversation is copied to the thread first.
     The reply still streams to the pipeline that opened the satellite's conversation. Voices
     that are not recognized have a thread too (one per probable person), so they do not
-    continue anybody's either. Without a speaker (typed text) nothing changes.
+    continue anybody's either.
+
+    Nothing changes for typed text and where somebody is logged in (the Assist dialog, the
+    apps): that conversation is theirs, typed and spoken.
     """
 
     async def ask(conversation_id: str | None) -> conversation.ConversationResult:
@@ -147,6 +149,7 @@ async def async_converse(
     outer_session = chat_session.current_session.get()
     if (
         speaker is None
+        or user_input.context.user_id
         or outer_session is None
         or outer_session.conversation_id != user_input.conversation_id
     ):
@@ -154,28 +157,23 @@ async def async_converse(
 
     who = speaker.speaker or f"?{speaker.probable or ''}"  # "?" is not allowed in a speaker id
     threads = _shared(hass, outer_session).threads
-    thread = threads.setdefault((who, context.user_id), _Thread())
+    thread = (who, context.user_id)
     outer = current_chat_log.get()
     if outer is not None and outer.conversation_id != user_input.conversation_id:
         outer = None
     owner: dict[str, Any] = {"context": context} if _OWNED else {}
     with (
-        chat_session.async_get_chat_session(hass, thread.conversation_id, **owner) as session,
+        chat_session.async_get_chat_session(hass, threads.get(thread), **owner) as session,
         conversation.async_get_chat_log(
             hass, session, chat_log_delta_listener=outer.delta_listener if outer else None
         ) as chat_log,
     ):
-        if session.conversation_id != thread.conversation_id:  # new, or the old one expired
-            thread.conversation_id = session.conversation_id
-            thread.copied = []
+        threads[thread] = session.conversation_id  # a new one when the old one expired
         if outer is not None:
-            new = [
-                entry
-                for entry in _for_everybody(outer.content)
-                if not any(entry is copied for copied in thread.copied)
-            ]
-            chat_log.content.extend(new)
-            thread.copied.extend(new)
+            known = {id(entry) for entry in chat_log.content}
+            chat_log.content.extend(
+                entry for entry in _for_everybody(outer.content) if id(entry) not in known
+            )
         result = await ask(session.conversation_id)
     # the pipeline goes on with the conversation it started
     return replace(result, conversation_id=user_input.conversation_id)

@@ -123,10 +123,10 @@ def async_handle_result(
     hass: HomeAssistant, entry: SpeakerIdConfigEntry, result: SpeakerResult
 ) -> SpeakerResult:
     """Add the mapped person and user, remember, announce (event, sensor)."""
-    person, user_id = _person_of(hass, entry, result.speaker)
+    person, user_id = person_of(hass, entry, result.speaker)
     probable = _probable_speaker(entry, result)
     if probable:
-        probable_person, probable_user_id = _person_of(hass, entry, probable)
+        probable_person, probable_user_id = person_of(hass, entry, probable)
         state = hass.states.get(probable_person) if probable_person else None
         result = replace(
             result,
@@ -149,7 +149,7 @@ def async_handle_result(
     return result
 
 
-def _person_of(
+def person_of(
     hass: HomeAssistant, entry: SpeakerIdConfigEntry, speaker: str | None
 ) -> tuple[str | None, str | None]:
     """The person entity mapped to a voice in the options, and that person's HA user."""

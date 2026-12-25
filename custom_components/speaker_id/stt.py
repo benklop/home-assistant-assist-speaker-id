@@ -78,5 +78,5 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
         if result is not None:
             # the conversation agent runs later in the same pipeline task and reads it
             result = async_handle_result(self.hass, self._entry, result)
-            CURRENT.set(identify(self.hass, result))
+            CURRENT.set(identify(self.hass, self._entry, result))
         return stt.SpeechResult(text, stt.SpeechResultState.SUCCESS)
