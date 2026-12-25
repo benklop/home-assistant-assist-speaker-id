@@ -3,7 +3,9 @@ real assist pipeline: speech to text, then the agent, with the conversation it k
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components import assist_pipeline, conversation
@@ -44,6 +46,9 @@ class ChatAgent(conversation.AbstractConversationAgent):
         self.inputs: list[conversation.ConversationInput] = []
         self.history: list[list[str]] = []  # what the agent saw before each request
         self.speakers: list = []
+        self.fail: BaseException | None = None
+        self.reply: str | None = None
+        self.roles: list[list[str]] = []
 
     @property
     def supported_languages(self) -> list[str]:
@@ -54,7 +59,7 @@ class ChatAgent(conversation.AbstractConversationAgent):
     ) -> conversation.ConversationResult:
         self.inputs.append(user_input)
         self.speakers.append(CURRENT.get())
-        reply = f"answer {len(self.inputs)}"
+        reply = f"answer {len(self.inputs)}" if self.reply is None else self.reply
 
         async def deltas():
             yield {"role": "assistant"}
@@ -67,6 +72,9 @@ class ChatAgent(conversation.AbstractConversationAgent):
             ) as session,
             conversation.async_get_chat_log(self.hass, session, user_input) as chat_log,
         ):
+            self.roles.append([c.role for c in chat_log.content])
+            if self.fail:
+                raise self.fail
             self.history.append([c.content for c in chat_log.content[:-1] if c.role != "system"])
             async for _ in chat_log.async_add_delta_content_stream("test_agent", deltas()):
                 pass
@@ -127,7 +135,7 @@ class Satellite:
         ):
             self.conversation_id = session.conversation_id
             chat_log.async_add_assistant_content_without_tools(
-                conversation.AssistantContent(agent_id="satellite", content=question)
+                conversation.AssistantContent(agent_id="assist_satellite.kitchen", content=question)
             )
 
 
@@ -271,7 +279,6 @@ async def test_unknown_voice_alone_stays_unknown(satellite: Satellite, target: C
     assert target.speakers[-1].speaker is None
     assert target.inputs[-1].context.user_id is None
     assert target.inputs[-1].extra_system_prompt.startswith("You don't know who is speaking")
-    assert target.inputs[-1].conversation_id == satellite.conversation_id
 
 
 async def test_unknown_voice_after_the_conversation_ended(
@@ -348,19 +355,110 @@ async def test_shared_part_is_known_to_everybody(satellite: Satellite, target: C
     assert target.history[2] == [target.inputs[0].text, "answer 1", QUESTION]
 
 
-async def test_unknown_before_anyone_is_recognized(satellite: Satellite, target: ChatAgent) -> None:
-    await satellite.says(JAN, **SHORT)
-    await satellite.says(JAN)
-    assert target.history[1] == [target.inputs[0].text, "answer 1"]
-
-
-async def test_old_conversations_are_forgotten(
-    new_satellite, target: ChatAgent, monkeypatch: pytest.MonkeyPatch, entry: MockConfigEntry
+async def test_unrecognized_voices_do_not_continue_anybody(
+    satellite: Satellite, target: ChatAgent
 ) -> None:
-    monkeypatch.setattr(module, "MAX_CONVERSATIONS", 2)
-    satellites = [new_satellite() for _ in range(3)]
-    for satellite in satellites:
+    await satellite.says(JAN, **SHORT)  # nobody was recognized yet
+    await satellite.says(JAN)
+    await satellite.says(340, seed=5)  # probably Kasia
+    await satellite.says(340, seed=5)
+    text = target.inputs[0].text
+    assert target.history == [[], [], [], [text, "answer 3"]]
+
+
+async def test_command_handled_by_home_assistant_is_known(
+    satellite: Satellite, target: ChatAgent
+) -> None:
+    await satellite.says(JAN)
+    with patch(
+        "homeassistant.components.conversation.async_handle_sentence_triggers",
+        return_value="light is on",
+    ):
+        assert await satellite.says(JAN) == "light is on"
+    await satellite.says(KASIA)
+    await satellite.says(JAN)
+    text = target.inputs[0].text
+    assert target.history[1] == [text, "light is on"]
+    assert target.history[2] == [text, "answer 1", text, "light is on"]
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("secret"), asyncio.CancelledError(), None])
+async def test_failed_request_stays_private(
+    satellite: Satellite, target: ChatAgent, failure: BaseException | None
+) -> None:
+    """Home Assistant writes the error (or "no response") to the satellite's chat log."""
+    if failure is None:
+        target.reply = ""
         await satellite.says(JAN)
-    assert len(entry.runtime_data.conversations._shared) == 2
-    await satellites[0].says(JAN, **SHORT)
+    else:
+        target.fail = failure
+        # the pipeline reports an error of the agent as an event, `says` as a failed assertion
+        with pytest.raises((AssertionError, asyncio.CancelledError)):
+            await satellite.says(JAN)
+    target.fail = target.reply = None
+    target.history.clear()
+    satellite.asks(QUESTION)
+    await satellite.says(KASIA)
+    await satellite.says(JAN)
+    assert target.history[0] == [QUESTION]
+    assert target.history[1].count(QUESTION) == 1
+    assert sum("secret" in (c or "") for c in target.history[1]) <= 1
+
+
+async def test_reload_keeps_people_apart(
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent, entry: MockConfigEntry
+) -> None:
+    await satellite.says(JAN)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await satellite.says(KASIA)
+    await satellite.says(JAN)
+    assert target.history[1] == []
+    assert target.history[2] == [target.inputs[0].text, "answer 1"]
+
+
+async def test_own_conversation_id_is_forgotten_when_it_ends(
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent, freezer: FrozenDateTimeFactory
+) -> None:
+    """Home Assistant uses an id chosen by the client again after the conversation ended."""
+    satellite.conversation_id = "kitchen-tablet"
+    await satellite.says(JAN)
+    freezer.tick(chat_session.CONVERSATION_TIMEOUT * 2 + timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await satellite.says(JAN, **SHORT)
+    assert satellite.conversation_id == "kitchen-tablet"
     assert target.speakers[-1].speaker is None
+    assert target.inputs[-1].context.user_id is None
+    assert not [key for key in hass.data[module._DATA] if key != "kitchen-tablet"]
+
+
+async def test_expired_thread_gets_the_shared_part_again(
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent, freezer: FrozenDateTimeFactory
+) -> None:
+    """Jan is quiet for long, Kasia keeps the satellite's conversation going."""
+    satellite.asks(QUESTION)
+    await satellite.says(JAN)
+    for _ in range(4):
+        freezer.tick(chat_session.CONVERSATION_TIMEOUT - timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        await satellite.says(KASIA)
+    await satellite.says(JAN)
+    assert target.history[-1] == [QUESTION]
+
+
+async def test_person_mapped_to_another_user_during_a_conversation(
+    hass: HomeAssistant, satellite: Satellite, target: ChatAgent, set_user: bool
+) -> None:
+    await satellite.says(JAN)
+    hass.states.async_set("person.jan", "home", {"user_id": "user-new", "friendly_name": "Jan"})
+    assert await satellite.says(JAN) == "answer 2"
+    assert target.inputs[-1].context.user_id == _user("new", set_user)
+
+
+async def test_thread_has_one_system_prompt(satellite: Satellite, target: ChatAgent) -> None:
+    satellite.asks(QUESTION)
+    await satellite.says(JAN)
+    await satellite.says(JAN)
+    assert [roles.count("system") for roles in target.roles] == [1, 1]

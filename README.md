@@ -255,7 +255,8 @@ quiet for 5 to 10 minutes. Within it:
   that is not enough (locks), check `get_speaker(hass).carried_over`, or the sensor, which
   stays `unknown`.
 - **Everybody has their own thread.** The agent does not continue one person's requests for
-  another. What the satellite asked and what Home Assistant handled itself is known to all.
+  another, and voices that are not recognized have a thread of their own. What the satellite
+  asked and what Home Assistant handled itself is known to all.
 
 ## Announcements (intercom): your recording instead of synthesis
 

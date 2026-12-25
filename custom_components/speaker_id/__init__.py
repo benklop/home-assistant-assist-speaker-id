@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 import logging
 from typing import Any
 
@@ -38,7 +38,6 @@ from .const import (
     LEGACY_OBJECT_IDS,
     SIGNAL_RESULT,
 )
-from .conversations import Conversations
 from .enrollment import async_start_enrollment, async_stop_enrollment
 from .guide import Guide
 from .speaker import SpeakerResult
@@ -74,7 +73,6 @@ class RuntimeData:
     calibration: dict[str, Any] | None = None
     # an options change that needs no reload (a person mapped to a voice by the device)
     skip_reload: bool = False
-    conversations: Conversations = field(default_factory=Conversations)
 
 
 type SpeakerIdConfigEntry = ConfigEntry[RuntimeData]

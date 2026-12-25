@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import SpeakerIdConfigEntry, async_handle_result, device_info
 from .client import SpeakerIdError
 from .const import ENTITY_IDS
+from .conversations import identify
 from .speaker import CURRENT, SpeakerResult
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,5 +78,5 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
         if result is not None:
             # the conversation agent runs later in the same pipeline task and reads it
             result = async_handle_result(self.hass, self._entry, result)
-            CURRENT.set(self._entry.runtime_data.conversations.identify(result))
+            CURRENT.set(identify(self.hass, result))
         return stt.SpeechResult(text, stt.SpeechResultState.SUCCESS)

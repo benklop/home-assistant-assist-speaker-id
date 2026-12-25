@@ -27,6 +27,7 @@ from .const import (
     prompt_for,
     unknown_prompt,
 )
+from .conversations import async_converse
 from .speaker import CURRENT
 
 
@@ -102,18 +103,4 @@ class SpeakerIdAgent(conversation.ConversationEntity):
         elif speaker is not None:
             line = unknown_prompt(self.hass.config.language)
             prompt = f"{prompt}\n{line}" if prompt else line
-        if speaker is not None and speaker.speaker and user_input.conversation_id:
-            return await self._entry.runtime_data.conversations.converse(
-                self.hass, user_input, speaker.speaker, context, target, prompt
-            )
-        return await conversation.async_converse(
-            self.hass,
-            user_input.text,
-            user_input.conversation_id,
-            context,
-            language=user_input.language,
-            agent_id=target,
-            device_id=user_input.device_id,
-            satellite_id=user_input.satellite_id,
-            extra_system_prompt=prompt,
-        )
+        return await async_converse(self.hass, user_input, speaker, context, target, prompt)
