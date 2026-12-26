@@ -43,6 +43,8 @@ class SpeakerIdClient:
         self.port = port
         self.api_port = api_port
         self.token = token or None
+        # the service did not hear the last utterance: its "last" is an earlier one
+        self.missed_last = False
 
     # --- Wyoming ---
 
@@ -73,7 +75,10 @@ class SpeakerIdClient:
             raise SpeakerIdError(f"cannot connect to {self.host}:{self.port}: {err}") from err
 
     async def transcribe(
-        self, language: str, stream: AsyncIterable[bytes]
+        self,
+        language: str,
+        stream: AsyncIterable[bytes],
+        answer_timeout: float | None = None,
     ) -> tuple[str, dict[str, Any]] | None:
         """Text and the full transcript event data (with speaker fields); None if lost.
 
@@ -97,7 +102,7 @@ class SpeakerIdClient:
                     ).event()
                 )
             await write(AudioStop().event())
-            async with asyncio.timeout(ANSWER_TIMEOUT):
+            async with asyncio.timeout(answer_timeout):
                 while True:
                     event = await client.read_event()
                     if event is None or event.type == "error":
@@ -109,9 +114,14 @@ class SpeakerIdClient:
 
     async def last_audio(self) -> tuple[bytes, float]:
         """The last utterance as WAV and its age in seconds (LookupError: none recent)."""
+        self.check_last()
         info = await self.api("GET", "last")
         wav = await self.api("GET", "last.wav", raw=True)
         return wav, float(info.get("age_seconds", 0.0))
+
+    def check_last(self) -> None:
+        if self.missed_last:
+            raise LookupError("the service did not hear the last utterance")
 
     async def api(self, method: str, path: str, json: Any = None, raw: bool = False) -> Any:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}

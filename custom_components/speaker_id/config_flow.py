@@ -141,6 +141,9 @@ def _slider(minimum: float, maximum: float, step: float, unit: str | None = None
 class SpeakerIdOptionsFlow(OptionsFlow):
     """Menu: agent and people (HA options) / recognition thresholds (stored in the service)."""
 
+    # label -> speaker id of the voices in the form; the service may come or go while it is open
+    _voices: dict[str, str]
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(step_id="init", menu_options=["people", "thresholds"])
 
@@ -213,14 +216,8 @@ class SpeakerIdOptionsFlow(OptionsFlow):
     async def async_step_people(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Wrapped agent, prompt line, and which HA person each enrolled voice is."""
         entry: SpeakerIdConfigEntry = self.config_entry
-        try:
-            speakers = await entry.runtime_data.client.api("GET", "speakers")
-        except SpeakerIdError:
-            speakers = []
-        # per-person fields built on the fly: the label is the name
-        # (dynamic fields cannot be translated)
-        voices = {f"{s['name']} ({s['id']})": s["id"] for s in speakers}
         if user_input is not None:
+            voices = self._voices
             # voices that were not in the form (service away) keep their person
             people = {
                 speaker: person
@@ -231,6 +228,13 @@ class SpeakerIdOptionsFlow(OptionsFlow):
             kept = {k: v for k, v in entry.options.items() if k == CONF_PROBABLE_THRESHOLD}
             return self.async_create_entry(data={**kept, **options, CONF_PEOPLE: people})
 
+        try:
+            speakers = await entry.runtime_data.client.api("GET", "speakers")
+        except SpeakerIdError:
+            speakers = []
+        # per-person fields built on the fly: the label is the name
+        # (dynamic fields cannot be translated)
+        voices = self._voices = {f"{s['name']} ({s['id']})": s["id"] for s in speakers}
         current = entry.options
         people = current.get(CONF_PEOPLE, {})
         fields: dict[Any, Any] = {

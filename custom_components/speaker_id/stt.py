@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterable
 from dataclasses import replace
 import logging
+import time
 
 from homeassistant.components import stt
 from homeassistant.core import HomeAssistant
@@ -12,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import language as language_util
 
 from . import SpeakerIdConfigEntry, async_handle_result, device_info
-from .client import SpeakerIdError
+from .client import ANSWER_TIMEOUT, SpeakerIdError
 from .const import CONF_FALLBACK_STT, ENTITY_IDS
 from .conversations import identify
 from .speaker import CURRENT, SpeakerResult
@@ -75,13 +76,21 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
                 heard.append(audio)
                 yield audio
 
+        client = self._entry.runtime_data.client
         problem = "no transcript"
         try:
-            answer = await self._entry.runtime_data.client.transcribe(metadata.language, keep())
+            answer = await client.transcribe(
+                metadata.language,
+                keep(),
+                # with nothing to use instead, waiting longer is better
+                ANSWER_TIMEOUT if self._entry.options.get(CONF_FALLBACK_STT) else None,
+            )
         except (OSError, EOFError, SpeakerIdError) as err:
             answer, problem = None, str(err) or type(err).__name__
         if answer is None:
+            client.missed_last = True
             return await self._fallback(metadata, heard, stream, problem)
+        client.missed_last = False
         text, data = answer
         result = SpeakerResult.from_transcript(data)
         if result is not None:
@@ -100,7 +109,9 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
         """The same utterance through the other STT entity: the text, without the speaker."""
         entity_id = self._entry.options.get(CONF_FALLBACK_STT)
         engine = None
-        if entity_id and entity_id != self.entity_id:
+        # a sentence read out as a sample is not a command
+        enrolling = time.monotonic() < self._entry.runtime_data.enrolling_until
+        if entity_id and entity_id != self.entity_id and not enrolling:
             engine = stt.async_get_speech_to_text_entity(self.hass, entity_id)
         languages = engine and language_util.matches(
             metadata.language, engine.supported_languages, country=self.hass.config.country

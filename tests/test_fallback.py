@@ -11,6 +11,7 @@ from typing import ClassVar
 from homeassistant.components import assist_pipeline, stt
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
@@ -132,6 +133,7 @@ async def test_connection_refused(hass, stack: Stack, entry, other) -> None:
     events.clear()
     _use(entry, free_port())
     await _check_fallback(hass, other)
+    await hass.async_block_till_done()
     assert [(e.data["person"], e.data["reason"]) for e in events] == [(None, "service unavailable")]
     sensor = hass.states.get(SENSOR)
     assert (sensor.state, sensor.attributes["person"]) == ("unknown", None)
@@ -194,10 +196,123 @@ async def test_options_saved_while_the_service_is_away(hass, stack, entry, other
     assert entry.options[CONF_PEOPLE] == {"jan": "person.jan"}
 
 
+async def _open_form(hass, entry, stack: Stack, up: bool) -> str:
+    entry.runtime_data.client.api_port = stack.api_port if up else free_port()
+    return (await _options(hass, entry, "people"))["flow_id"]
+
+
+@pytest.mark.parametrize("save_up", [True, False])
+async def test_service_comes_or_goes_while_the_form_is_open(
+    hass, stack, entry, other, save_up: bool
+) -> None:
+    """Only the voices shown in the form are changed, by what was entered."""
+    stack.enroll("kasia", "Kasia", 300)
+    people = {"kasia": "person.kasia", "jan": "person.jan"}
+    await _setup(hass, entry, **{CONF_PEOPLE: people})
+
+    async def save(open_up: bool, values: dict) -> None:
+        flow_id = await _open_form(hass, entry, stack, open_up)
+        entry.runtime_data.client.api_port = stack.api_port if save_up else free_port()
+        await hass.config_entries.options.async_configure(flow_id, values)
+        await hass.async_block_till_done()
+
+    await save(False, {CONF_FALLBACK_STT: OTHER})
+    assert entry.options[CONF_PEOPLE] == people
+    await save(True, {"Kasia (kasia)": "person.new"})
+    assert entry.options[CONF_PEOPLE] == {"kasia": "person.new", "jan": "person.jan"}
+    assert "Kasia (kasia)" not in entry.options
+    await save(True, {})
+    assert entry.options[CONF_PEOPLE] == {"jan": "person.jan"}
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+async def test_slow_answer(hass, stack, entry, other, monkeypatch, fallback: bool) -> None:
+    """The time limit is only for when there is something to use instead."""
+    monkeypatch.setattr("custom_components.speaker_id.stt.ANSWER_TIMEOUT", 0.2)
+    await _setup(hass, entry, **({CONF_FALLBACK_STT: OTHER} if fallback else {}))
+
+    async def slow(reader) -> bytes:
+        received = b""
+        while b"audio-stop" not in received:
+            received = received[-20:] + await reader.read(4096)
+        await asyncio.sleep(0.6)
+        return b'{"type": "transcript", "data": {"text": "slow"}}\n'
+
+    async with _server(slow) as port:
+        _use(entry, port)
+        assert (await _transcribe(hass, AUDIO)).text == (HEARD if fallback else "slow")
+
+
+async def test_last_utterance_is_not_an_earlier_one(hass, stack, entry, other) -> None:
+    """The service still has the previous speaker's recording: not to announce or to learn."""
+    stack.enroll("kasia", "Kasia", 300)
+    await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER})
+    await _transcribe(hass, AUDIO)
+    assert (await entry.runtime_data.client.last_audio())[0]
+    _use(entry, free_port())
+    await _transcribe(hass, AUDIO)
+    for action, data in (("announce_last", {}), ("add_last_sample", {"speaker": "kasia"})):
+        with pytest.raises(HomeAssistantError, match="did not hear the last utterance"):
+            await hass.services.async_call(DOMAIN, action, data, blocking=True)
+    _use(entry, stack.port)
+    await _transcribe(hass, AUDIO)
+    assert (await entry.runtime_data.client.last_audio())[0]
+
+
+async def test_samples_are_not_commands(hass, stack, entry, other) -> None:
+    await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER})
+
+    async def away() -> stt.SpeechResultState:
+        _use(entry, free_port())
+        result = await _transcribe(hass, AUDIO)
+        _use(entry, stack.port)
+        return result.result
+
+    start = {"speaker": "kasia", "count": 2}
+    error, success = stt.SpeechResultState.ERROR, stt.SpeechResultState.SUCCESS
+    await hass.services.async_call(DOMAIN, "start_enrollment", start, blocking=True)
+    assert await away() is error
+    await _transcribe(hass, AUDIO)
+    assert await away() is error
+    await _transcribe(hass, AUDIO)  # the last sample
+    assert await away() is success
+    await hass.services.async_call(DOMAIN, "start_enrollment", start, blocking=True)
+    await hass.services.async_call(DOMAIN, "stop_enrollment", blocking=True)
+    assert await away() is success
+    # a series that was given up does not switch the fallback off for good
+    await hass.services.async_call(DOMAIN, "start_enrollment", start, blocking=True)
+    entry.runtime_data.enrolling_until -= 121
+    assert await away() is success
+
+
+async def test_check_does_not_load_an_unloaded_entry(
+    hass, stack, entry, other, monkeypatch
+) -> None:
+    await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER})
+    answer = asyncio.Event()
+
+    async def late(_client):
+        await answer.wait()
+        return entry.data[CONF_SERVICE_INFO]
+
+    async def refuse(_client):
+        raise client.SpeakerIdError("away")
+
+    monkeypatch.setattr("custom_components.speaker_id._service_info", refuse)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    monkeypatch.setattr("custom_components.speaker_id._service_info", late)
+    async_fire_time_changed(hass, dt_util.utcnow() + client_retry())
+    await asyncio.sleep(0.05)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    answer.set()
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
 @pytest.mark.parametrize("reads", [True, False])
 async def test_hangs(hass, stack, entry, other, monkeypatch, reads: bool) -> None:
     """Accepts the connection and never answers (reads: takes the audio)."""
-    monkeypatch.setattr(client, "ANSWER_TIMEOUT", 0.3)
+    monkeypatch.setattr("custom_components.speaker_id.stt.ANSWER_TIMEOUT", 0.3)
     monkeypatch.setattr(client, "WRITE_TIMEOUT", 0.3)
     await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER})
 

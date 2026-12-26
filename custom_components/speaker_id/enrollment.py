@@ -8,6 +8,7 @@ the buttons Start / Stop recording and Calibrate. The same work as the actions
 from __future__ import annotations
 
 import re
+import time
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import persistent_notification
@@ -72,6 +73,10 @@ TEXTS = {
 }
 
 
+# seconds after the last sample in which an utterance is still taken for one
+ENROLLMENT_PAUSE = 120
+
+
 def _texts(hass: HomeAssistant) -> dict[str, str]:
     return TEXTS.get((hass.config.language or "en").split("-")[0], TEXTS["en"])
 
@@ -120,6 +125,7 @@ async def async_start_enrollment(
     response = await _api(entry, "POST", "enrollment", body)
     runtime = entry.runtime_data
     runtime.enrolled = 0
+    runtime.enrolling_until = time.monotonic() + ENROLLMENT_PAUSE
     if runtime.guide is not None:
         runtime.guide.stop()
         runtime.guide = None
@@ -144,6 +150,7 @@ async def async_stop_enrollment(hass: HomeAssistant, entry: SpeakerIdConfigEntry
     if runtime.guide is not None:
         runtime.guide.stop()
         runtime.guide = None
+    runtime.enrolling_until = 0.0
     response = await _api(entry, "DELETE", "enrollment")
     async_enrollment_changed(hass, entry)
     return response

@@ -44,7 +44,7 @@ from .const import (
     LEGACY_OBJECT_IDS,
     SIGNAL_RESULT,
 )
-from .enrollment import async_start_enrollment, async_stop_enrollment
+from .enrollment import ENROLLMENT_PAUSE, async_start_enrollment, async_stop_enrollment
 from .guide import Guide
 from .speaker import CURRENT, SpeakerResult
 
@@ -73,6 +73,7 @@ class RuntimeData:
     languages: list[str]
     last: SpeakerResult | None = None
     guide: Guide | None = None  # guided enrollment (the satellite asks by itself)
+    enrolling_until: float = 0.0  # utterances are samples (time.monotonic), see enrollment.py
     enrolled: int = 0  # samples of the current enrollment (did this utterance add one)
     # the device's choices for recording a voiceprint (select and number entities)
     person: str | None = None
@@ -138,9 +139,12 @@ def _reload_when_back(
     async def check(_now: datetime) -> None:
         with contextlib.suppress(SpeakerIdError):
             await _service_info(client)
-            hass.config_entries.async_schedule_reload(entry.entry_id)
+            if not unloaded:
+                hass.config_entries.async_schedule_reload(entry.entry_id)
 
+    unloaded: list[bool] = []
     entry.async_on_unload(async_track_time_interval(hass, check, RETRY_INTERVAL))
+    entry.async_on_unload(lambda: unloaded.append(True))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SpeakerIdConfigEntry) -> bool:
@@ -176,6 +180,9 @@ def async_handle_result(
         done = int(result.enrollment.get("done", 0))
         added = done > entry.runtime_data.enrolled
         entry.runtime_data.enrolled = done
+    series = result.enrollment or {}
+    more = int(series.get("done", 0)) < int(series.get("count", 0))
+    entry.runtime_data.enrolling_until = time.monotonic() + ENROLLMENT_PAUSE if more else 0.0
     result = replace(result, person=person, user_id=user_id, sample_added=added)
     entry.runtime_data.last = result
     if entry.runtime_data.guide is not None:
@@ -271,6 +278,10 @@ def _register_services(hass: HomeAssistant) -> None:
         return await async_stop_enrollment(hass, _entry(hass))
 
     async def add_last_sample(service: ServiceCall) -> ServiceResponse:
+        try:
+            _client(hass).check_last()
+        except LookupError as err:
+            raise HomeAssistantError(str(err)) from err
         return await call(f"speakers/{service.data['speaker']}/samples/last", "POST")
 
     async def delete_speaker(service: ServiceCall) -> ServiceResponse:
