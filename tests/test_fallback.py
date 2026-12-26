@@ -88,9 +88,9 @@ def _use(entry: MockConfigEntry, port: int) -> None:
     entry.runtime_data.client.port = port
 
 
-async def _check_fallback(hass: HomeAssistant, other: OtherStt) -> None:
+async def _check_fallback(hass: HomeAssistant, other: OtherStt, audio: bytes = AUDIO) -> None:
     async def run() -> None:
-        result = await _transcribe(hass, AUDIO)
+        result = await _transcribe(hass, audio)
         assert result == stt.SpeechResult(HEARD, stt.SpeechResultState.SUCCESS)
         speaker = CURRENT.get()  # spoken, but by an unknown voice
         assert speaker.speaker is speaker.person is speaker.user_id is speaker.probable is None
@@ -102,7 +102,7 @@ async def _check_fallback(hass: HomeAssistant, other: OtherStt) -> None:
 
     other.got.clear()
     await hass.async_create_task(run())
-    assert other.got == [("pl-PL", AUDIO)]  # all of it, once, in the other's language
+    assert other.got == [("pl-PL", audio)]  # all of it, once, in the other's language
 
 
 async def test_not_used_when_the_service_answers(hass, stack: Stack, entry, other) -> None:
@@ -151,7 +151,8 @@ async def test_hangs(hass, stack, entry, other, monkeypatch, reads: bool) -> Non
     async with _server(hang) as port:
         _use(entry, port)
         started = time.monotonic()
-        await _check_fallback(hass, other)
+        # not read: more than the network buffers take, so sending and closing get stuck
+        await _check_fallback(hass, other, AUDIO if reads else AUDIO * 200)
         assert time.monotonic() - started < 2
 
 

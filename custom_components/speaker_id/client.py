@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
+import contextlib
 from typing import Any
 
 import aiohttp
@@ -19,6 +20,7 @@ SAMPLE_CHANNELS = 1
 TIMEOUT = 10
 # transcription: a dead host must not keep the user waiting (nor a frozen one)
 CONNECT_TIMEOUT = 3
+CLOSE_TIMEOUT = 0.5
 WRITE_TIMEOUT = 3
 ANSWER_TIMEOUT = 10
 
@@ -44,12 +46,22 @@ class SpeakerIdClient:
 
     # --- Wyoming ---
 
+    @contextlib.asynccontextmanager
+    async def _connect(self) -> AsyncIterator[AsyncTcpClient]:
+        client = AsyncTcpClient(self.host, self.port)
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            await client.connect()
+        try:
+            yield client
+        finally:
+            # closing waits until everything is sent, which never happens to a dead host
+            with contextlib.suppress(OSError):
+                async with asyncio.timeout(CLOSE_TIMEOUT):
+                    await client.disconnect()
+
     async def describe(self) -> Info:
         try:
-            async with (
-                asyncio.timeout(TIMEOUT),
-                AsyncTcpClient(self.host, self.port, connect_timeout=CONNECT_TIMEOUT) as client,
-            ):
+            async with asyncio.timeout(TIMEOUT), self._connect() as client:
                 await client.write_event(Describe().event())
                 while True:
                     event = await client.read_event()
@@ -68,7 +80,7 @@ class SpeakerIdClient:
         The timeouts (an OSError) never interrupt the stream itself, so after a failure the
         caller can still read the rest of it.
         """
-        async with AsyncTcpClient(self.host, self.port, connect_timeout=CONNECT_TIMEOUT) as client:
+        async with self._connect() as client:
 
             async def write(event: Event) -> None:
                 async with asyncio.timeout(WRITE_TIMEOUT):
