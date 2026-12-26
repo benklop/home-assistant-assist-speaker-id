@@ -137,6 +137,8 @@ def _reload_when_back(
     hass: HomeAssistant, entry: SpeakerIdConfigEntry, client: SpeakerIdClient
 ) -> None:
     async def check(_now: datetime) -> None:
+        if time.monotonic() < entry.runtime_data.enrolling_until:
+            return  # a reload would cut the series off: next time
         with contextlib.suppress(SpeakerIdError):
             await _service_info(client)
             if not unloaded:

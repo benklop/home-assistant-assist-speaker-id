@@ -225,11 +225,17 @@ async def test_service_comes_or_goes_while_the_form_is_open(
     assert entry.options[CONF_PEOPLE] == {"jan": "person.jan"}
 
 
-@pytest.mark.parametrize("fallback", [True, False])
-async def test_slow_answer(hass, stack, entry, other, monkeypatch, fallback: bool) -> None:
+@pytest.mark.parametrize("case", ["usable", "none", "missing", "enrolling"])
+async def test_slow_answer(hass, stack, entry, other, monkeypatch, case: str) -> None:
     """The time limit is only for when there is something to use instead."""
     monkeypatch.setattr("custom_components.speaker_id.stt.ANSWER_TIMEOUT", 0.2)
-    await _setup(hass, entry, **({CONF_FALLBACK_STT: OTHER} if fallback else {}))
+    options = {} if case == "none" else {CONF_FALLBACK_STT: OTHER}
+    await _setup(hass, entry, **options)
+    if case == "missing":
+        await other.async_remove()
+    if case == "enrolling":
+        start = {"speaker": "kasia", "count": 2}
+        await hass.services.async_call(DOMAIN, "start_enrollment", start, blocking=True)
 
     async def slow(reader) -> bytes:
         received = b""
@@ -240,7 +246,7 @@ async def test_slow_answer(hass, stack, entry, other, monkeypatch, fallback: boo
 
     async with _server(slow) as port:
         _use(entry, port)
-        assert (await _transcribe(hass, AUDIO)).text == (HEARD if fallback else "slow")
+        assert (await _transcribe(hass, AUDIO)).text == (HEARD if case == "usable" else "slow")
 
 
 async def test_last_utterance_is_not_an_earlier_one(hass, stack, entry, other) -> None:
@@ -283,6 +289,32 @@ async def test_samples_are_not_commands(hass, stack, entry, other) -> None:
     await hass.services.async_call(DOMAIN, "start_enrollment", start, blocking=True)
     entry.runtime_data.enrolling_until -= 121
     assert await away() is success
+
+
+async def test_coming_back_does_not_cut_off_a_series(
+    hass, stack, entry, other, monkeypatch
+) -> None:
+    await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER})
+    from custom_components import speaker_id
+
+    async def refuse(_client):
+        raise client.SpeakerIdError("away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(speaker_id, "_service_info", refuse)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+    runtime = entry.runtime_data
+    start = {"speaker": "kasia", "count": 1}
+    await hass.services.async_call(DOMAIN, "start_enrollment", start, blocking=True)
+    async_fire_time_changed(hass, dt_util.utcnow() + client_retry())
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert entry.runtime_data is runtime
+    await _transcribe(hass, AUDIO)  # the only sample: done
+    async_fire_time_changed(hass, dt_util.utcnow() + 3 * client_retry())
+    await asyncio.sleep(0.2)
+    await hass.async_block_till_done()
+    assert entry.runtime_data is not runtime
 
 
 async def test_check_does_not_load_an_unloaded_entry(

@@ -77,19 +77,20 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
                 yield audio
 
         client = self._entry.runtime_data.client
+        fallback = self._usable_fallback(metadata)
         problem = "no transcript"
         try:
             answer = await client.transcribe(
                 metadata.language,
                 keep(),
                 # with nothing to use instead, waiting longer is better
-                ANSWER_TIMEOUT if self._entry.options.get(CONF_FALLBACK_STT) else None,
+                ANSWER_TIMEOUT if fallback else None,
             )
         except (OSError, EOFError, SpeakerIdError) as err:
             answer, problem = None, str(err) or type(err).__name__
         if answer is None:
             client.missed_last = True
-            return await self._fallback(metadata, heard, stream, problem)
+            return await self._fallback(fallback, heard, stream, problem)
         client.missed_last = False
         text, data = answer
         result = SpeakerResult.from_transcript(data)
@@ -99,29 +100,39 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
             CURRENT.set(identify(self.hass, self._entry, result))
         return stt.SpeechResult(text, stt.SpeechResultState.SUCCESS)
 
+    def _usable_fallback(
+        self, metadata: stt.SpeechMetadata
+    ) -> tuple[stt.SpeechToTextEntity, stt.SpeechMetadata] | None:
+        """The other STT entity, with the metadata in a language it knows."""
+        entity_id = self._entry.options.get(CONF_FALLBACK_STT)
+        # a sentence read out as a sample is not a command
+        enrolling = time.monotonic() < self._entry.runtime_data.enrolling_until
+        if not entity_id or entity_id == self.entity_id or enrolling:
+            return None
+        engine = stt.async_get_speech_to_text_entity(self.hass, entity_id)
+        if engine is None:
+            return None
+        languages = language_util.matches(
+            metadata.language, engine.supported_languages, country=self.hass.config.country
+        )
+        if not languages:
+            return None
+        metadata = replace(metadata, language=languages[0])
+        return (engine, metadata) if engine.check_metadata(metadata) else None
+
     async def _fallback(
         self,
-        metadata: stt.SpeechMetadata,
+        fallback: tuple[stt.SpeechToTextEntity, stt.SpeechMetadata] | None,
         heard: list[bytes],
         rest: AsyncIterable[bytes],
         problem: str,
     ) -> stt.SpeechResult:
         """The same utterance through the other STT entity: the text, without the speaker."""
-        entity_id = self._entry.options.get(CONF_FALLBACK_STT)
-        engine = None
-        # a sentence read out as a sample is not a command
-        enrolling = time.monotonic() < self._entry.runtime_data.enrolling_until
-        if entity_id and entity_id != self.entity_id and not enrolling:
-            engine = stt.async_get_speech_to_text_entity(self.hass, entity_id)
-        languages = engine and language_util.matches(
-            metadata.language, engine.supported_languages, country=self.hass.config.country
-        )
-        if engine is not None and languages:
-            metadata = replace(metadata, language=languages[0])
-        if engine is None or not languages or not engine.check_metadata(metadata):
+        if fallback is None:
             _LOGGER.error("Speech to text failed: %s", problem)
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
-        _LOGGER.warning("Speech to text failed (%s), using %s", problem, entity_id)
+        engine, metadata = fallback
+        _LOGGER.warning("Speech to text failed (%s), using %s", problem, engine.entity_id)
         # spoken by nobody in particular: not the same as a typed command (no speaker at all)
         # (the sensor must not go on naming the previous speaker either)
         unknown = SpeakerResult(None, None, 0.0, reason="service unavailable")
