@@ -69,7 +69,7 @@ class SpeakerIdClient:
                         raise SpeakerIdError("connection closed during describe")
                     if Info.is_type(event.type):
                         return Info.from_event(event)
-        except OSError as err:
+        except (OSError, EOFError) as err:
             raise SpeakerIdError(f"cannot connect to {self.host}:{self.port}: {err}") from err
 
     async def transcribe(

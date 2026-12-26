@@ -32,7 +32,17 @@ from custom_components.speaker_id.const import (
 from custom_components.speaker_id.speaker import CURRENT
 
 from .conftest import Stack, free_port, pcm, voice
-from .test_integration import AGENT, METADATA, STT, _options, _setup, _stream, _target, _transcribe
+from .test_integration import (
+    AGENT,
+    METADATA,
+    SENSOR,
+    STT,
+    _options,
+    _setup,
+    _stream,
+    _target,
+    _transcribe,
+)
 
 OTHER = "stt.other"
 AUDIO = pcm(voice(300, seed=5))
@@ -72,7 +82,7 @@ async def _server(handler) -> AsyncIterator[int]:
     async def handle(reader, writer) -> None:
         tasks.append(asyncio.current_task())
         with contextlib.suppress(asyncio.CancelledError, ConnectionError):
-            await handler(reader)
+            writer.write(await handler(reader) or b"")
         writer.close()
 
     server = await asyncio.start_server(handle, "127.0.0.1", 0)
@@ -116,9 +126,15 @@ async def test_connection_refused(hass, stack: Stack, entry, other) -> None:
     await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER, CONF_PEOPLE: {"kasia": "person.kasia"}})
     events = []
     hass.bus.async_listen(EVENT_IDENTIFIED, events.append)
+    await _transcribe(hass, AUDIO)
+    await hass.async_block_till_done()
+    assert hass.states.get(SENSOR).attributes["person"] == "person.kasia"
+    events.clear()
     _use(entry, free_port())
     await _check_fallback(hass, other)
-    assert events == []
+    assert [(e.data["person"], e.data["reason"]) for e in events] == [(None, "service unavailable")]
+    sensor = hass.states.get(SENSOR)
+    assert (sensor.state, sensor.attributes["person"]) == ("unknown", None)
     _use(entry, stack.port)  # back again, with the speaker
     assert (await _transcribe(hass, AUDIO)).text == "jakie mam dzisiaj zajęcia"
     assert CURRENT.get().person == "person.kasia"
@@ -134,6 +150,48 @@ async def test_dies_during_the_utterance(hass, stack, entry, other, bytes_read: 
     async with _server(some) as port:
         _use(entry, port)
         await _check_fallback(hass, other)
+
+
+async def test_dies_during_the_answer(hass, stack, entry, other) -> None:
+    await _setup(hass, entry, **{CONF_FALLBACK_STT: OTHER})
+
+    async def half(reader) -> bytes:
+        received = b""
+        while b"audio-stop" not in received:
+            received = received[-20:] + await reader.read(4096)
+        return b'{"type": "transcript", "version": "1.5.4", "data_length": 500}\n{"te'
+
+    async with _server(half) as port:
+        _use(entry, port)
+        await _check_fallback(hass, other)
+        with pytest.raises(client.SpeakerIdError):  # setup: try again later
+            async with _server(cut_info) as info_port:
+                entry.runtime_data.client.port = info_port
+                await entry.runtime_data.client.describe()
+
+
+async def cut_info(reader) -> bytes:
+    await reader.read(10)
+    return b'{"type": "info", "version": "1.5.4", "data_length": 500}\n{"as'
+
+
+async def test_options_saved_while_the_service_is_away(hass, stack, entry, other) -> None:
+    """The form then has no voices; they must not lose their persons."""
+    stack.enroll("kasia", "Kasia", 300)
+    people = {"kasia": "person.kasia", "jan": "person.jan"}
+    await _setup(hass, entry, **{CONF_PEOPLE: people})
+    api_port = entry.runtime_data.client.api_port
+    entry.runtime_data.client.api_port = free_port()
+    form = await _options(hass, entry, "people")
+    await hass.config_entries.options.async_configure(form["flow_id"], {CONF_FALLBACK_STT: OTHER})
+    await hass.async_block_till_done()
+    assert entry.options[CONF_PEOPLE] == people
+    # and with it, a voice in the form can still be cleared
+    entry.runtime_data.client.api_port = api_port
+    form = await _options(hass, entry, "people")
+    await hass.config_entries.options.async_configure(form["flow_id"], {CONF_FALLBACK_STT: OTHER})
+    await hass.async_block_till_done()
+    assert entry.options[CONF_PEOPLE] == {"jan": "person.jan"}
 
 
 @pytest.mark.parametrize("reads", [True, False])

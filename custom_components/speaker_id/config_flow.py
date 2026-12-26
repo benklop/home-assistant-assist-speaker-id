@@ -221,7 +221,12 @@ class SpeakerIdOptionsFlow(OptionsFlow):
         # (dynamic fields cannot be translated)
         voices = {f"{s['name']} ({s['id']})": s["id"] for s in speakers}
         if user_input is not None:
-            people = {voices[k]: v for k, v in user_input.items() if k in voices and v}
+            # voices that were not in the form (service away) keep their person
+            people = {
+                speaker: person
+                for speaker, person in entry.options.get(CONF_PEOPLE, {}).items()
+                if speaker not in voices.values()
+            } | {voices[k]: v for k, v in user_input.items() if k in voices and v}
             options = {k: v for k, v in user_input.items() if k not in voices}
             kept = {k: v for k, v in entry.options.items() if k == CONF_PROBABLE_THRESHOLD}
             return self.async_create_entry(data={**kept, **options, CONF_PEOPLE: people})

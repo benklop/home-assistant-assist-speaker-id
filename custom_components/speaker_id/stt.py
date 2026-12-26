@@ -78,7 +78,7 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
         problem = "no transcript"
         try:
             answer = await self._entry.runtime_data.client.transcribe(metadata.language, keep())
-        except (OSError, SpeakerIdError) as err:
+        except (OSError, EOFError, SpeakerIdError) as err:
             answer, problem = None, str(err) or type(err).__name__
         if answer is None:
             return await self._fallback(metadata, heard, stream, problem)
@@ -112,7 +112,9 @@ class SpeakerIdStt(stt.SpeechToTextEntity):
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
         _LOGGER.warning("Speech to text failed (%s), using %s", problem, entity_id)
         # spoken by nobody in particular: not the same as a typed command (no speaker at all)
-        CURRENT.set(SpeakerResult(None, None, 0.0, reason="service unavailable"))
+        # (the sensor must not go on naming the previous speaker either)
+        unknown = SpeakerResult(None, None, 0.0, reason="service unavailable")
+        CURRENT.set(async_handle_result(self.hass, self._entry, unknown))
 
         async def audio() -> AsyncIterable[bytes]:
             for chunk in heard:
