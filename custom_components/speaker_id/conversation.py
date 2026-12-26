@@ -11,10 +11,11 @@ from __future__ import annotations
 from typing import Literal
 
 from homeassistant.components import conversation
-from homeassistant.const import MATCH_ALL
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, MATCH_ALL
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import intent
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 
 from . import SpeakerIdConfigEntry, device_info
 from .api import enrollment_reply
@@ -65,6 +66,31 @@ class SpeakerIdAgent(conversation.ConversationEntity):
             return False
         info = conversation.async_get_agent_info(self.hass, self._target())
         return bool(info and info.supports_streaming)
+
+    @property
+    def supported_features(self) -> conversation.ConversationEntityFeature:
+        """Can control Home Assistant when the agent requests are passed to can.
+
+        The pipeline reads this from the state: for such an agent it does not handle "play ..."
+        and questions about states by itself.
+        """
+        state = self.hass.states.get(self._target()) if self.hass else None
+        features = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) if state else 0
+        return conversation.ConversationEntityFeature(features or 0)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+
+        @callback
+        def changed(event) -> None:
+            # that agent may start later than this one; its state also changes with every request
+            old, new = event.data["old_state"], event.data["new_state"]
+            if (old and old.attributes.get(ATTR_SUPPORTED_FEATURES)) != (
+                new and new.attributes.get(ATTR_SUPPORTED_FEATURES)
+            ):
+                self.async_write_ha_state()
+
+        self.async_on_remove(async_track_state_change_event(self.hass, self._target(), changed))
 
     def _target(self) -> str:
         """The agent requests are passed to (Home Assistant's own when none, or itself)."""

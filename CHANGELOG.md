@@ -20,6 +20,8 @@ Add-on (service) changes: [speaker_id/CHANGELOG.md](speaker_id/CHANGELOG.md).
   can then also start while the service is down.
 
 ### Fixed
+- **"Play ..." and questions about states go to the agent when it can control Home Assistant**, as
+  they do without this integration. The pipeline did not know that it can, and handled them itself.
 - **"Run requests as the speaker's user" on Home Assistant 2026.11 and newer**: a recognised
   speaker got the spoken reply "Unauthorized" from any agent. Home Assistant now gives every
   conversation an owner (the user of its first input) and refuses other users; the voice
