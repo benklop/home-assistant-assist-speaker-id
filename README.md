@@ -207,6 +207,10 @@ The integration options (Configure) are a menu with two entries:
      regular utterance. An agent that calls it first does not execute commands during
      enrollment and does not make the user wait for the model's answer. "Agent with speaker"
      and Assist Router do this themselves.
+   - **When the service does not answer:** choose another speech-to-text entity (e.g. Home Assistant
+     Cloud) under *Agent and people*. The same utterance then goes there, so commands keep working.
+     Everybody is an unknown voice meanwhile. Home Assistant can also start without the service;
+     it is set up fully within a minute after the service is back.
 3. **Automations:** the "Last speaker" sensor (state: name or `unknown`; attributes:
    `speaker`, `name`, `person`, `user_id`, `score`, `scores`, `speech_seconds`, `probable`,
    `probable_name`, `probable_person`, `probable_user_id`, `enrollment`) and the

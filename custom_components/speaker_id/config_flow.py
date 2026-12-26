@@ -18,6 +18,7 @@ from .const import (
     CONF_AGENT,
     CONF_API_PORT,
     CONF_API_TOKEN,
+    CONF_FALLBACK_STT,
     CONF_PEOPLE,
     CONF_PROBABLE_THRESHOLD,
     CONF_PROMPT,
@@ -26,6 +27,7 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_PROBABLE_THRESHOLD,
     DOMAIN,
+    ENTITY_IDS,
     prompt_for,
 )
 
@@ -230,6 +232,9 @@ class SpeakerIdOptionsFlow(OptionsFlow):
             vol.Optional(CONF_AGENT): selector.ConversationAgentSelector(),
             vol.Optional(CONF_PROMPT): str,
             vol.Optional(CONF_SET_USER, default=False): bool,
+            vol.Optional(CONF_FALLBACK_STT): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="stt", exclude_entities=[ENTITY_IDS["stt"]])
+            ),
         }
         for key in voices:
             fields[vol.Optional(key)] = selector.EntitySelector(

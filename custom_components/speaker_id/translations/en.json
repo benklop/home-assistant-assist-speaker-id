@@ -44,11 +44,13 @@
         "data": {
           "agent_id": "Conversation agent to pass requests to",
           "prompt": "Line added to the agent's system prompt",
-          "set_user": "Run requests as the speaker's Home Assistant user"
+          "set_user": "Run requests as the speaker's Home Assistant user",
+          "fallback_stt": "Speech to text when the service does not answer"
         },
         "data_description": {
           "prompt": "E.g. \"The person speaking is {name}.\" - only for the \"Agent with speaker\".",
-          "set_user": "The request runs with the permissions of the linked person's Home Assistant user."
+          "set_user": "The request runs with the permissions of the linked person's Home Assistant user.",
+          "fallback_stt": "Hears the same words, but not who says them: everybody is an unknown voice meanwhile. Empty: voice commands fail until the service is back."
         }
       },
       "init": {

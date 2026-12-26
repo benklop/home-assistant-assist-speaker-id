@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterable
 from typing import Any
 
@@ -9,12 +10,17 @@ import aiohttp
 from wyoming.asr import Transcribe, Transcript
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
+from wyoming.event import Event
 from wyoming.info import Describe, Info
 
 SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
 SAMPLE_CHANNELS = 1
 TIMEOUT = 10
+# transcription: a dead host must not keep the user waiting (nor a frozen one)
+CONNECT_TIMEOUT = 3
+WRITE_TIMEOUT = 3
+ANSWER_TIMEOUT = 10
 
 
 class SpeakerIdError(Exception):
@@ -40,7 +46,10 @@ class SpeakerIdClient:
 
     async def describe(self) -> Info:
         try:
-            async with AsyncTcpClient(self.host, self.port) as client:
+            async with (
+                asyncio.timeout(TIMEOUT),
+                AsyncTcpClient(self.host, self.port, connect_timeout=CONNECT_TIMEOUT) as client,
+            ):
                 await client.write_event(Describe().event())
                 while True:
                     event = await client.read_event()
@@ -54,25 +63,35 @@ class SpeakerIdClient:
     async def transcribe(
         self, language: str, stream: AsyncIterable[bytes]
     ) -> tuple[str, dict[str, Any]] | None:
-        """Text and the full transcript event data (with speaker fields); None if lost."""
-        async with AsyncTcpClient(self.host, self.port) as client:
-            await client.write_event(Transcribe(language=language).event())
-            await client.write_event(
+        """Text and the full transcript event data (with speaker fields); None if lost.
+
+        The timeouts (an OSError) never interrupt the stream itself, so after a failure the
+        caller can still read the rest of it.
+        """
+        async with AsyncTcpClient(self.host, self.port, connect_timeout=CONNECT_TIMEOUT) as client:
+
+            async def write(event: Event) -> None:
+                async with asyncio.timeout(WRITE_TIMEOUT):
+                    await client.write_event(event)
+
+            await write(Transcribe(language=language).event())
+            await write(
                 AudioStart(rate=SAMPLE_RATE, width=SAMPLE_WIDTH, channels=SAMPLE_CHANNELS).event()
             )
             async for audio in stream:
-                await client.write_event(
+                await write(
                     AudioChunk(
                         rate=SAMPLE_RATE, width=SAMPLE_WIDTH, channels=SAMPLE_CHANNELS, audio=audio
                     ).event()
                 )
-            await client.write_event(AudioStop().event())
-            while True:
-                event = await client.read_event()
-                if event is None:
-                    return None
-                if Transcript.is_type(event.type):
-                    return Transcript.from_event(event).text, dict(event.data or {})
+            await write(AudioStop().event())
+            async with asyncio.timeout(ANSWER_TIMEOUT):
+                while True:
+                    event = await client.read_event()
+                    if event is None or event.type == "error":
+                        return None
+                    if Transcript.is_type(event.type):
+                        return Transcript.from_event(event).text, dict(event.data or {})
 
     # --- HTTP API ---
 

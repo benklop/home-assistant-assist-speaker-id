@@ -7,6 +7,9 @@ CONF_API_TOKEN = "api_token"
 CONF_AGENT = "agent_id"
 CONF_PEOPLE = "people"  # speaker id -> person entity id
 CONF_SET_USER = "set_user"
+CONF_FALLBACK_STT = "fallback_stt"  # STT entity for when the service does not answer
+# entry data: what the service said at the last setup, to start without it
+CONF_SERVICE_INFO = "service_info"
 CONF_PROMPT = "prompt"
 # lowest similarity at which an unrecognized voice is still reported as "probably <person>"
 CONF_PROBABLE_THRESHOLD = "probable_threshold"

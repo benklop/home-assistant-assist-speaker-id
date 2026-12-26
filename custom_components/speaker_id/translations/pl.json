@@ -44,11 +44,13 @@
         "data": {
           "agent_id": "Agent konwersacji, któremu przekazywać polecenia",
           "prompt": "Linia dopisywana do promptu systemowego agenta",
-          "set_user": "Wykonuj polecenia jako użytkownik HA mówcy"
+          "set_user": "Wykonuj polecenia jako użytkownik HA mówcy",
+          "fallback_stt": "Mowa na tekst, gdy usługa nie odpowiada"
         },
         "data_description": {
           "prompt": "Np. „Pyta: {name}.” - tylko dla agenta „Agent z mówcą”. Assist Router czyta mówcę sam.",
-          "set_user": "Polecenie wykonuje się z uprawnieniami użytkownika HA przypisanej osoby."
+          "set_user": "Polecenie wykonuje się z uprawnieniami użytkownika HA przypisanej osoby.",
+          "fallback_stt": "Słyszy te same słowa, ale nie wie, kto mówi: do tego czasu każdy głos jest nieznany. Puste: polecenia głosowe nie działają, dopóki usługa nie wróci."
         }
       },
       "init": {

@@ -44,11 +44,13 @@
         "data": {
           "agent_id": "Agent de conversation qui reçoit les demandes",
           "prompt": "Ligne ajoutée au prompt système de l'agent",
-          "set_user": "Exécuter les demandes avec l'utilisateur Home Assistant de la personne qui parle"
+          "set_user": "Exécuter les demandes avec l'utilisateur Home Assistant de la personne qui parle",
+          "fallback_stt": "Reconnaissance vocale quand le service ne répond pas"
         },
         "data_description": {
           "prompt": "Par exemple « La personne qui parle est {name}. » : uniquement pour l'« Agent avec locuteur ».",
-          "set_user": "La demande s'exécute avec les droits de l'utilisateur Home Assistant de la personne associée."
+          "set_user": "La demande s'exécute avec les droits de l'utilisateur Home Assistant de la personne associée.",
+          "fallback_stt": "Entend les mêmes mots, mais pas qui les dit : en attendant, chaque voix est inconnue. Vide : les commandes vocales échouent jusqu'au retour du service."
         }
       },
       "init": {

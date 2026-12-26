@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 import logging
 import time
 from typing import Any
@@ -21,6 +23,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
@@ -29,8 +32,10 @@ from .client import SpeakerIdClient, SpeakerIdError
 from .const import (
     CONF_API_PORT,
     CONF_API_TOKEN,
+    CONF_FALLBACK_STT,
     CONF_PEOPLE,
     CONF_PROBABLE_THRESHOLD,
+    CONF_SERVICE_INFO,
     DEFAULT_PROBABLE_THRESHOLD,
     DEFAULT_SAMPLES,
     DOMAIN,
@@ -54,6 +59,9 @@ PLATFORMS = [
     Platform.STT,
 ]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+# started without the service: how often to look whether it is back
+RETRY_INTERVAL = timedelta(minutes=1)
 
 SPEAKER = vol.All(cv.string, vol.Match(r"^[a-z0-9_]{1,32}$"))
 
@@ -94,18 +102,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpeakerIdConfigEntry) ->
         entry.data.get(CONF_API_TOKEN),
     )
     try:
-        info = await client.describe()
+        service = await _service_info(client)
     except SpeakerIdError as err:
-        raise ConfigEntryNotReady(str(err)) from err
-    if not info.asr:
-        raise ConfigEntryNotReady("the service reports no speech-to-text program")
-    asr = info.asr[0]
-    languages = sorted({lang for m in asr.models if m.installed for lang in m.languages})
-    entry.runtime_data = RuntimeData(client, asr.name, languages)
+        # with another STT to use meanwhile, voice must work without the service as well
+        known = entry.data.get(CONF_SERVICE_INFO)
+        if not known or not entry.options.get(CONF_FALLBACK_STT):
+            raise ConfigEntryNotReady(str(err)) from err
+        _LOGGER.warning("Starting without the service: %s", err)
+        service = known
+        _reload_when_back(hass, entry, client)
+    if entry.data.get(CONF_SERVICE_INFO) != service:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_SERVICE_INFO: service}
+        )
+    entry.runtime_data = RuntimeData(client, service["name"], service["languages"])
     _migrate_entity_ids(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
+
+
+async def _service_info(client: SpeakerIdClient) -> dict[str, Any]:
+    info = await client.describe()
+    if not info.asr:
+        raise SpeakerIdError("the service reports no speech-to-text program")
+    asr = info.asr[0]
+    languages = sorted({lang for m in asr.models if m.installed for lang in m.languages})
+    return {"name": asr.name, "languages": languages}
+
+
+@callback
+def _reload_when_back(
+    hass: HomeAssistant, entry: SpeakerIdConfigEntry, client: SpeakerIdClient
+) -> None:
+    async def check(_now: datetime) -> None:
+        with contextlib.suppress(SpeakerIdError):
+            await _service_info(client)
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(async_track_time_interval(hass, check, RETRY_INTERVAL))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SpeakerIdConfigEntry) -> bool:

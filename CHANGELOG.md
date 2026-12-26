@@ -15,6 +15,9 @@ Add-on (service) changes: [speaker_id/CHANGELOG.md](speaker_id/CHANGELOG.md).
   Assistant itself are known to all of them, and replies still stream.
 - **Action `speaker_id.get_speaker`**: who gave the command that an automation is handling, e.g.
   "where is my phone" with a sentence trigger. Also right when two people talk at once.
+- **Speech to text when the service does not answer** (option): the same utterance goes to
+  another speech-to-text entity, so voice keeps working, with an unknown speaker. Home Assistant
+  can then also start while the service is down.
 
 ### Fixed
 - **"Run requests as the speaker's user" on Home Assistant 2026.11 and newer**: a recognised
